@@ -1,0 +1,23 @@
+name: bootstrap
+# Первичная загрузка: схема БД, эксперимент на RetailRocket, выгрузка рекомендаций
+on: { workflow_dispatch: {} }
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r ml/requirements.txt
+      - run: gunzip -kf data/events.csv.gz
+      - name: Схема БД
+        run: python ml/apply_schema.py db/schema.sql
+        env: { DATABASE_URL: "${{ secrets.DATABASE_URL }}" }
+      - name: Эксперимент
+        run: python ml/experiment.py data/events.csv --out results/results.json
+      - name: Обучение и выгрузка
+        run: python ml/train_and_export.py --csv data/events.csv --metrics results/results.json --props data/item_props.csv.gz
+        env: { DATABASE_URL: "${{ secrets.DATABASE_URL }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: results, path: results/results.json }

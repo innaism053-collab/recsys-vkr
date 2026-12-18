@@ -1,0 +1,29 @@
+name: fetch-data
+# Загружает архив RetailRocket по временной ссылке, сохраняет компактные данные и результаты эксперимента в репозиторий
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: "Ссылка на archive.zip", required: true }
+permissions: { contents: write }
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r ml/requirements.txt
+      - name: Загрузка архива
+        env: { URL: "${{ inputs.url }}" }
+        run: curl -sfL -o /tmp/archive.zip "$URL" && ls -la /tmp/archive.zip
+      - run: mkdir -p data && python ml/prepare_data.py /tmp/archive.zip
+      - name: Эксперимент
+        run: |
+          gunzip -kf data/events.csv.gz
+          python ml/experiment.py data/events.csv --out results/results.json
+      - name: Коммит
+        run: |
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add data/events.csv.gz data/item_props.csv.gz data/category_tree.csv results/results.json
+          git commit -m "Данные RetailRocket и результаты эксперимента" && git push
