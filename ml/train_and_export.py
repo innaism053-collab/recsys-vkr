@@ -57,17 +57,44 @@ def load_categories(paths):
     return pr[["item_id", "category_id", "available"]]
 
 
+def export(out, version, params, metrics, catalog, popular, user_rows, sim_rows, part=20000):
+    """Файлы для импорта сайтом: data/export/manifest.json и части CSV.gz (массивы — через пробел)."""
+    import gzip, shutil
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    files = {}
+    tables = {
+        "items": [(i, t, "" if c is None else c, "t" if a else "f") for i, t, c, a in catalog],
+        "popular": [(c, " ".join(map(str, l))) for c, l in popular],
+        "user_recs": [(u, " ".join(map(str, l))) for u, l, _ in user_rows],
+        "item_similar": [(i, " ".join(map(str, l))) for i, l, _ in sim_rows],
+    }
+    for name, data in tables.items():
+        files[name] = []
+        for k in range(0, max(len(data), 1), part):
+            fn = f"{name}-{k // part:03d}.csv.gz"
+            with gzip.open(os.path.join(out, fn), "wt", encoding="utf-8") as f:
+                for r in data[k:k + part]:
+                    f.write("\t".join(map(str, r)) + "\n")
+            files[name].append(fn)
+    json.dump({"version": version, "params": params, "metrics": metrics, "files": files,
+               "counts": {k: len(v) for k, v in tables.items()}},
+              open(os.path.join(out, "manifest.json"), "w", encoding="utf-8"), ensure_ascii=False, default=float)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv")
     ap.add_argument("--props", nargs="*")
     ap.add_argument("--metrics", help="results.json из experiment.py")
     ap.add_argument("--model", default="hybrid", choices=["hybrid", "als", "knn"])
+    ap.add_argument("--export-dir", help="вместо записи в БД сохранить файлы для импорта сайтом")
     args = ap.parse_args()
     version = time.strftime("%Y%m%d%H%M")
     t0 = time.time()
 
-    with psycopg.connect(os.environ["DATABASE_URL"]) as con:
+    con = None if args.export_dir else psycopg.connect(os.environ["DATABASE_URL"])
+    if True:
         ev = load_events(args, con)
         ev["w"] = ev["event_type"].map(WEIGHTS).astype("float32")
         g = ev.groupby(["visitor_id", "item_id"], as_index=False)["w"].sum()
@@ -77,17 +104,24 @@ def main():
         print(f"матрица {m.shape}, {m.nnz} ненулевых")
 
         # каталог
-        cur = con.cursor()
+        cur = con.cursor() if con else None
+        catalog_rows = []
         if args.csv:
             cat = load_categories(args.props)
             catalog = pd.DataFrame({"item_id": items}).merge(cat, on="item_id", how="left")
             catalog["available"] = catalog["available"].fillna(True).astype(bool)
-            cur.execute("TRUNCATE items")
-            with cur.copy("COPY items (item_id, title, category_id, available) FROM STDIN") as cp:
-                for r in catalog.itertuples(index=False):
-                    cid = None if pd.isna(r.category_id) else int(r.category_id)
-                    cp.write_row((int(r.item_id), f"Товар № {int(r.item_id)}", cid, bool(r.available)))
-        avail_df = pd.read_sql("SELECT item_id, category_id FROM items WHERE available", con)
+            for r in catalog.itertuples(index=False):
+                cid = None if pd.isna(r.category_id) else int(r.category_id)
+                catalog_rows.append((int(r.item_id), f"Товар № {int(r.item_id)}", cid, bool(r.available)))
+            if cur:
+                cur.execute("TRUNCATE items")
+                with cur.copy("COPY items (item_id, title, category_id, available) FROM STDIN") as cp:
+                    for r in catalog_rows:
+                        cp.write_row(r)
+        if args.export_dir:
+            avail_df = pd.DataFrame([(r[0], r[2]) for r in catalog_rows if r[3]], columns=["item_id", "category_id"])
+        else:
+            avail_df = pd.read_sql("SELECT item_id, category_id FROM items WHERE available", con)
         avail = np.isin(items.values, avail_df.item_id.values)
 
         # модели
@@ -146,12 +180,18 @@ def main():
         # запись
         if args.metrics:
             metrics = json.load(open(args.metrics, encoding="utf-8"))
+        elif cur is None:
+            metrics = {}
         else:  # ежедневный запуск: сохраняем метрики последней оценки
             cur.execute("SELECT metrics FROM model_runs WHERE active")
             prev = cur.fetchone()
             metrics = prev[0] if prev else {}
         params = {"model": args.model, "als": {"factors": 64, "reg": 0.05, "iters": 20, "bm25": [100, 0.8]},
                   "knn": {"K": 50}, "N": N, "min_user_events": MIN_USER_EVENTS}
+        if args.export_dir:
+            export(args.export_dir, version, params, metrics, catalog_rows, rows, user_rows, sim_rows)
+            print(f"экспорт готов, версия {version}, {time.time() - t0:.0f} с")
+            return
         cur.execute("INSERT INTO model_runs (version, params, metrics, active) VALUES (%s, %s, %s, false)",
                     (version, json.dumps(params), json.dumps(metrics, default=float)))
         with cur.copy("COPY popular (category_id, item_ids, model_version) FROM STDIN") as cp:
@@ -168,6 +208,7 @@ def main():
         for t in ("user_recs", "item_similar", "popular"):
             cur.execute(f"DELETE FROM {t} WHERE model_version <> %s", (version,))
         con.commit()
+        con.close()
     print(f"готово, версия {version}, {time.time() - t0:.0f} с")
 
 

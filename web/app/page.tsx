@@ -5,8 +5,12 @@ export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const v = await activeVersion();
-  const visitors = (await sql`SELECT visitor_id::text FROM user_recs WHERE model_version = ${v}
-                              ORDER BY visitor_id LIMIT 12`).map(r => r.visitor_id as string);
+  let visitors: string[] = [];
+  try {
+    visitors = (await sql`SELECT visitor_id::text FROM user_recs WHERE model_version = ${v}
+                          ORDER BY visitor_id LIMIT 12`).map(r => r.visitor_id as string);
+  } catch { /* база ещё не загружена */ }
+  if (!v) return <><h1>Витрина интернет-магазина</h1><p className="muted">Модель ещё не загружена в базу данных.</p></>;
   return (
     <>
       <h1>Витрина интернет-магазина</h1>

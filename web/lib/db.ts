@@ -1,18 +1,22 @@
 import postgres from "postgres";
 
-// Одно подключение на экземпляр функции; prepare: false — для пулера Neon (PgBouncer)
+// Строка подключения: NETLIFY_DB_URL (Netlify Database) или DATABASE_URL (Neon, локальная БД).
+// Одно подключение на экземпляр функции; prepare: false — для пулера (PgBouncer).
+const url = process.env.NETLIFY_DB_URL ?? process.env.DATABASE_URL ?? "";
 const globalForDb = globalThis as unknown as { sql?: ReturnType<typeof postgres> };
-export const sql = globalForDb.sql ?? postgres(process.env.DATABASE_URL!, {
+export const sql = globalForDb.sql ?? postgres(url, {
   max: 5, idle_timeout: 20, prepare: false,
-  ssl: process.env.DATABASE_URL?.includes("sslmode=require") ? "require" : false,
+  ssl: /sslmode=(require|verify|prefer)/.test(url) ? "require" : false,
 });
 globalForDb.sql = sql;
 
 export type Item = { item_id: string; title: string; category_id: number | null; price: string | null };
 
 export async function activeVersion(): Promise<string | null> {
-  const r = await sql`SELECT version FROM model_runs WHERE active LIMIT 1`;
-  return r[0]?.version ?? null;
+  try {
+    const r = await sql`SELECT version FROM model_runs WHERE active LIMIT 1`;
+    return r[0]?.version ?? null;
+  } catch { return null; }   // база ещё не инициализирована
 }
 
 export async function itemsByIds(ids: (string | number)[]): Promise<Item[]> {

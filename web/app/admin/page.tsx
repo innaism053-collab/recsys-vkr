@@ -1,4 +1,5 @@
-import { sql } from "@/lib/db";
+import { sql, activeVersion } from "@/lib/db";
+import SyncButton from "./SyncButton";
 
 export const dynamic = "force-dynamic";
 
@@ -6,6 +7,7 @@ type M = Record<string, number>;
 const COLS = ["Precision@10", "Recall@10", "NDCG@10", "MAP@10", "HitRate@10", "Coverage"];
 
 export default async function Admin() {
+  if (!(await activeVersion())) return <><h1>Модели и метрики</h1><p className="muted">Модель ещё не загружена в базу данных.</p><SyncButton /></>;
   const runs = await sql`SELECT version, started_at, params, metrics, active FROM model_runs ORDER BY started_at DESC LIMIT 5`;
   const active = runs.find(r => r.active) ?? runs[0];
   const results: Record<string, M> = active?.metrics?.results ?? {};
@@ -18,6 +20,7 @@ export default async function Admin() {
     <>
       <h1>Модели и метрики</h1>
       <p className="muted">Активная версия: <b>{active?.version ?? "—"}</b>. Временное разбиение: последние 7 суток — тест.</p>
+      <SyncButton />
       <h2>Сравнение моделей (k = 10)</h2>
       <table>
         <thead><tr><th>Модель</th>{COLS.map(c => <th key={c}>{c}</th>)}</tr></thead>

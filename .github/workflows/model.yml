@@ -1,0 +1,35 @@
+name: model
+# Эксперимент, обучение итоговой модели, выгрузка в data/export и загрузка в базу сайта
+on:
+  workflow_dispatch: {}
+  push: { branches: [main], paths: ["data/events.csv.gz", "ml/**"] }
+permissions: { contents: write }
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { SITE: "https://recsys-vkr.netlify.app" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r ml/requirements.txt
+      - run: gunzip -kf data/events.csv.gz
+      - name: Эксперимент
+        run: python ml/experiment.py data/events.csv --out results/results.json
+      - name: Обучение и выгрузка
+        run: python ml/train_and_export.py --csv data/events.csv --props data/item_props.csv.gz --metrics results/results.json --export-dir data/export
+      - name: Коммит
+        run: |
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add results/results.json data/export
+          git commit -m "Модель: результаты эксперимента и выгрузка рекомендаций [skip netlify]" && git push
+      - name: Загрузка в базу сайта
+        run: |
+          step=0
+          for i in $(seq 1 500); do
+            r=$(curl -sf -X POST "$SITE/api/import?step=$step") || { echo "ошибка шага $step"; sleep 10; continue; }
+            echo "$r"
+            echo "$r" | grep -q '"done":true' && break
+            step=$(echo "$r" | python -c "import json,sys;print(json.load(sys.stdin)['next'])")
+          done
