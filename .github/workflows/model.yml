@@ -23,7 +23,7 @@ jobs:
         run: |
           git config user.name "github-actions"; git config user.email "actions@github.com"
           git add results/results.json data/export
-          git commit -m "Модель: результаты эксперимента и выгрузка рекомендаций [skip netlify]" && git push
+          git commit -m "Модель: результаты эксперимента и выгрузка рекомендаций [skip netlify]" && git pull --rebase origin main && git push
       - name: Загрузка в базу сайта
         run: |
           step=0

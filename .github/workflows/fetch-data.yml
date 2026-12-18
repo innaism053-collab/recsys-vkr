@@ -26,4 +26,4 @@ jobs:
         run: |
           git config user.name "github-actions"; git config user.email "actions@github.com"
           git add data/events.csv.gz data/item_props.csv.gz data/category_tree.csv results/results.json
-          git commit -m "Данные RetailRocket и результаты эксперимента" && git push
+          git commit -m "Данные RetailRocket и результаты эксперимента" && git pull --rebase origin main && git push
