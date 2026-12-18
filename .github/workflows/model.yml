@@ -26,6 +26,8 @@ jobs:
           git commit -m "Модель: результаты эксперимента и выгрузка рекомендаций [skip netlify]" && git pull --rebase origin main && git push
       - name: Загрузка в базу сайта
         run: |
+          set +e
+          sleep 60   # кэш raw.githubusercontent.com обновляется не сразу
           step=0
           for i in $(seq 1 500); do
             r=$(curl -sf -X POST "$SITE/api/import?step=$step") || { echo "ошибка шага $step"; sleep 10; continue; }
